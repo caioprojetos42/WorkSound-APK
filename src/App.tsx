@@ -5,6 +5,9 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingModal } from './components/NowPlayingModal';
 import { PlaylistModal } from './components/PlaylistModal';
 import { ImportMusicModal } from './components/ImportMusicModal';
+import { AuthModal } from './components/AuthModal';
+import { TenantSwitcherModal } from './components/TenantSwitcherModal';
+import { TenantManagementModal } from './components/TenantManagementModal';
 
 import { HomeView } from './views/HomeView';
 import { SearchView } from './views/SearchView';
@@ -16,7 +19,9 @@ import { SettingsView } from './views/SettingsView';
 import { PlayerState, playerService } from './services/player/PlayerService';
 import { musicService } from './services/music/MusicService';
 import { offlineStorage } from './storage/OfflineStorage';
+import { tenantService } from './services/tenant/TenantService';
 import { Track } from './types/music';
+import { User, Tenant } from './types/auth';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -27,6 +32,14 @@ export default function App() {
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [isCurrentFavorite, setIsCurrentFavorite] = useState<boolean>(false);
+
+  // Multi-Tenant Auth State
+  const [user, setUser] = useState<User | null>(tenantService.getUser());
+  const [activeTenant, setActiveTenant] = useState<Tenant | null>(tenantService.getActiveTenant());
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isTenantSwitcherOpen, setIsTenantSwitcherOpen] = useState<boolean>(false);
+  const [isTenantManagementOpen, setIsTenantManagementOpen] = useState<boolean>(false);
+  const [managementTargetTenant, setManagementTargetTenant] = useState<Tenant | null>(null);
 
   // App Settings State (Theme & User Avatar)
   const [currentTheme, setCurrentTheme] = useState<'black_red' | 'white_blue' | 'black_purple'>('black_red');
@@ -39,6 +52,14 @@ export default function App() {
       if (sets.theme) setCurrentTheme(sets.theme);
       if (sets.userAvatar) setUserAvatar(sets.userAvatar);
       if (sets.userName) setUserName(sets.userName);
+    });
+
+    // Subscribe to Multi-Tenant Auth Service
+    const unsubscribeAuth = tenantService.subscribe((updatedUser, updatedTenant) => {
+      setUser(updatedUser);
+      setActiveTenant(updatedTenant);
+      if (updatedUser?.name) setUserName(updatedUser.name);
+      if (updatedUser?.avatar) setUserAvatar(updatedUser.avatar);
     });
 
     // Subscribe to Audio Player Service
@@ -57,6 +78,7 @@ export default function App() {
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      unsubscribeAuth();
       unsubscribePlayer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -85,15 +107,22 @@ export default function App() {
     setIsOfflineMode(prev => !prev);
   };
 
+  const handleOpenTenantManagement = (tenant: Tenant) => {
+    setManagementTargetTenant(tenant);
+    setIsTenantManagementOpen(true);
+  };
+
   return (
     <div className={`min-h-screen ${themeClass} bg-[#080305] text-[#e5e1e4] flex flex-col font-['Inter',sans-serif] selection:bg-red-600 selection:text-white transition-colors duration-300`}>
       {/* Top Bar */}
       <TopAppBar
         onOpenSettings={() => setActiveTab('settings')}
-        onOpenProfile={() => setActiveTab('settings')}
+        onOpenProfile={() => setIsTenantSwitcherOpen(true)}
+        onOpenTenantSwitcher={() => setIsTenantSwitcherOpen(true)}
         isOfflineMode={isOfflineMode}
         userAvatar={userAvatar}
         userName={userName}
+        activeTenant={activeTenant}
       />
 
       {/* Main Active Tab View */}
@@ -103,6 +132,10 @@ export default function App() {
             onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
             onOpenPlaylistSelector={handleOpenPlaylistSelector}
             onOpenImportModal={() => setIsImportModalOpen(true)}
+            onOpenCreatePlaylist={() => {
+              setPlaylistTrackTarget(null);
+              setIsPlaylistModalOpen(true);
+            }}
             isOfflineMode={isOfflineMode}
             onToggleOfflineMode={handleToggleOfflineMode}
           />
@@ -144,6 +177,11 @@ export default function App() {
             onBack={() => setActiveTab('home')}
             onThemeChange={(th) => setCurrentTheme(th)}
             onAvatarChange={(av) => setUserAvatar(av)}
+            user={user}
+            activeTenant={activeTenant}
+            onOpenTenantSwitcher={() => setIsTenantSwitcherOpen(true)}
+            onOpenTenantManagement={handleOpenTenantManagement}
+            onOpenAuthModal={() => setIsAuthModalOpen(true)}
           />
         )}
       </main>
@@ -189,6 +227,36 @@ export default function App() {
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
       />
+
+      {/* Multi-Tenant Authentication Modal */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        onSuccess={(loggedUser, loggedTenant) => {
+          setUser(loggedUser);
+          setActiveTenant(loggedTenant);
+          if (loggedUser.name) setUserName(loggedUser.name);
+          setActiveTab('home');
+        }}
+      />
+
+      {/* Multi-Tenant Workspace Switcher Modal */}
+      <TenantSwitcherModal
+        isOpen={isTenantSwitcherOpen}
+        onClose={() => setIsTenantSwitcherOpen(false)}
+        user={user}
+        activeTenant={activeTenant}
+        onManageTenant={handleOpenTenantManagement}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+      />
+
+      {/* Tenant Workspace Management Modal (Members, Governance, Settings, Logs) */}
+      <TenantManagementModal
+        isOpen={isTenantManagementOpen}
+        onClose={() => setIsTenantManagementOpen(false)}
+        tenant={managementTargetTenant || activeTenant}
+      />
     </div>
   );
 }
+

@@ -3,6 +3,7 @@ import path from "path";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import ytdl from "@distube/ytdl-core";
+import { tenantStore } from "./server/tenantStore";
 
 dotenv.config();
 
@@ -17,6 +18,178 @@ async function startServer() {
   const PORT = 3000;
 
   app.use(express.json());
+
+  // ----------------------------------------------------
+  // MULTI-TENANT AUTHENTICATION & WORKSPACE API ROUTES
+  // ----------------------------------------------------
+  app.post("/api/auth/login", (req, res) => {
+    try {
+      const { email, identifier, username, whatsapp, password, tenantCode } = req.body;
+      const targetId = identifier || email || username || whatsapp;
+      if (!targetId && !tenantCode) {
+        return res.status(400).json({ error: "Informe seu Nome de Usuário, WhatsApp, E-mail ou Código do Workspace." });
+      }
+      const userProfile = tenantStore.login(targetId || "", password, tenantCode);
+      if (!userProfile) {
+        return res.status(401).json({ error: "Credenciais inválidas." });
+      }
+      res.json(userProfile);
+    } catch (err: any) {
+      console.error("Auth login error:", err);
+      res.status(500).json({ error: err.message || "Erro no processo de login" });
+    }
+  });
+
+  app.post("/api/auth/register", (req, res) => {
+    try {
+      const { name, username, whatsapp, email, password, workspaceName } = req.body;
+      const displayName = name || username;
+      if (!displayName && !whatsapp && !email) {
+        return res.status(400).json({ error: "Informe seu Nome de Usuário e WhatsApp." });
+      }
+      const userProfile = tenantStore.register(
+        displayName || 'Usuário',
+        email,
+        password,
+        workspaceName,
+        username,
+        whatsapp
+      );
+      res.status(201).json(userProfile);
+    } catch (err: any) {
+      console.error("Auth register error:", err);
+      res.status(500).json({ error: err.message || "Erro ao registrar usuário" });
+    }
+  });
+
+  app.get("/api/auth/me", (req, res) => {
+    try {
+      const userId = (req.query.userId as string) || "user-lucas";
+      const userProfile = tenantStore.getUserProfile(userId);
+      if (!userProfile) {
+        return res.status(404).json({ error: "Usuário não encontrado" });
+      }
+      res.json(userProfile);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/auth/switch-tenant", (req, res) => {
+    try {
+      const { userId, tenantId } = req.body;
+      if (!userId || !tenantId) {
+        return res.status(400).json({ error: "userId e tenantId são obrigatórios" });
+      }
+      const updatedProfile = tenantStore.switchTenant(userId, tenantId);
+      res.json(updatedProfile);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/tenants", (req, res) => {
+    try {
+      const { userId, name, description, brandColor, plan } = req.body;
+      if (!userId || !name) {
+        return res.status(400).json({ error: "userId e name do workspace são obrigatórios" });
+      }
+      const updatedProfile = tenantStore.createTenant(userId, { name, description, brandColor, plan });
+      res.status(201).json(updatedProfile);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/tenants/join", (req, res) => {
+    try {
+      const { userId, code } = req.body;
+      if (!userId || !code) {
+        return res.status(400).json({ error: "userId e código do tenant são obrigatórios" });
+      }
+      const updatedProfile = tenantStore.joinTenantByCode(userId, code);
+      res.json(updatedProfile);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/tenants/:id/members", (req, res) => {
+    try {
+      const members = tenantStore.getTenantMembers(req.params.id);
+      res.json(members);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/tenants/:id/members/invite", (req, res) => {
+    try {
+      const { email, role } = req.body;
+      if (!email) {
+        return res.status(400).json({ error: "E-mail para convite é obrigatório" });
+      }
+      const member = tenantStore.inviteMember(req.params.id, email, role);
+      res.status(201).json(member);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/tenants/:id/members/:memberId", (req, res) => {
+    try {
+      const { role } = req.body;
+      const updated = tenantStore.updateMemberRole(req.params.id, req.params.memberId, role);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete("/api/tenants/:id/members/:memberId", (req, res) => {
+    try {
+      const result = tenantStore.removeMember(req.params.id, req.params.memberId);
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/tenants/:id/activity", (req, res) => {
+    try {
+      const activities = tenantStore.getTenantActivity(req.params.id);
+      res.json(activities);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/tenants/:id/activity", (req, res) => {
+    try {
+      const { userId, userName, userAvatar, action, details } = req.body;
+      const act = tenantStore.logActivity(
+        req.params.id,
+        userId || "user-anon",
+        userName || "Colaborador",
+        userAvatar || "",
+        action || "played_track",
+        details || ""
+      );
+      res.status(201).json(act);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/tenants/:id/settings", (req, res) => {
+    try {
+      const { settings, branding } = req.body;
+      const updated = tenantStore.updateTenantSettings(req.params.id, settings, branding);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
 
   // Helper to check and inject client_id and fetch from Jamendo
   const handleJamendoProxy = async (

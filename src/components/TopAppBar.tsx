@@ -1,19 +1,24 @@
 import React from 'react';
+import { Tenant } from '../types/auth';
 
 interface TopAppBarProps {
   onOpenSettings?: () => void;
   onOpenProfile?: () => void;
+  onOpenTenantSwitcher?: () => void;
   isOfflineMode?: boolean;
   userAvatar?: string;
   userName?: string;
+  activeTenant?: Tenant | null;
 }
 
 export const TopAppBar: React.FC<TopAppBarProps> = ({
   onOpenSettings,
   onOpenProfile,
+  onOpenTenantSwitcher,
   isOfflineMode = false,
   userAvatar,
-  userName
+  userName,
+  activeTenant
 }) => {
   const avatarUrl = userAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80';
 
@@ -34,7 +39,7 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
             W
           </div>
           <div className="flex items-center gap-2.5">
-            <h1 className="font-bold text-lg tracking-tight text-white">
+            <h1 className="font-bold text-lg tracking-tight text-white hidden sm:block">
               WorkSound
             </h1>
             {isOfflineMode ? (
@@ -43,7 +48,7 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
                 Offline
               </span>
             ) : (
-              <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full border border-emerald-500/20 font-bold uppercase tracking-wider hidden sm:flex items-center gap-1.5">
+              <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full border border-emerald-500/20 font-bold uppercase tracking-wider hidden md:flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                 Conectado
               </span>
@@ -52,7 +57,32 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      {/* Center/Right: Multi-Tenant Workspace Selector Pill & User Avatar */}
+      <div className="flex items-center gap-2.5">
+        {activeTenant && (
+          <button
+            onClick={onOpenTenantSwitcher}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/20 transition-all active:scale-95 group shadow-sm"
+            title={`Alternar workspace (Ativo: ${activeTenant.name})`}
+          >
+            <div
+              className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: activeTenant.brandColor || '#ef4444' }}
+            />
+            <div className="flex flex-col text-left max-w-[130px] sm:max-w-[180px]">
+              <span className="text-xs font-bold text-white truncate group-hover:text-red-400 transition-colors">
+                {activeTenant.name}
+              </span>
+              <span className="text-[9px] text-zinc-400 uppercase tracking-wider font-semibold truncate">
+                {activeTenant.role || 'Member'} • {activeTenant.plan}
+              </span>
+            </div>
+            <span className="material-symbols-outlined text-zinc-500 text-[18px] group-hover:text-white transition-colors">
+              expand_more
+            </span>
+          </button>
+        )}
+
         <button
           onClick={onOpenProfile}
           className="relative w-9 h-9 rounded-xl overflow-hidden border border-white/10 hover:border-red-500/50 transition-all active:scale-95 shadow-sm group"
@@ -69,4 +99,5 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
     </header>
   );
 };
+
 

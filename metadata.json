@@ -1,6 +1,6 @@
 {
   "name": "WorkSound",
-  "description": "Aplicativo de música e player de produtividade focado em trabalho, integrado à Jamendo API com suporte a download offline e biblioteca local.",
+  "description": "Aplicativo de música e player de produtividade focado em trabalho com sistema de login multitenant, múltiplos workspaces/organizações, gestão de membros por papéis, Jamendo API, download offline e biblioteca local.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

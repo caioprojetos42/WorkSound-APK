@@ -1,11 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AppSettings } from '../types/music';
+import { User, Tenant } from '../types/auth';
 import { offlineStorage } from '../storage/OfflineStorage';
+import { tenantService } from '../services/tenant/TenantService';
 
 interface SettingsViewProps {
   onBack: () => void;
   onThemeChange?: (theme: 'black_red' | 'white_blue' | 'black_purple') => void;
   onAvatarChange?: (avatarUrl: string) => void;
+  user?: User | null;
+  activeTenant?: Tenant | null;
+  onOpenTenantSwitcher?: () => void;
+  onOpenTenantManagement?: (tenant: Tenant) => void;
+  onOpenAuthModal?: () => void;
 }
 
 const PRESET_AVATARS = [
@@ -16,7 +23,16 @@ const PRESET_AVATARS = [
   { id: 'av5', name: 'Synth Wave', url: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=300&auto=format&fit=crop&q=80' }
 ];
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChange, onAvatarChange }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onBack,
+  onThemeChange,
+  onAvatarChange,
+  user,
+  activeTenant,
+  onOpenTenantSwitcher,
+  onOpenTenantManagement,
+  onOpenAuthModal
+}) => {
   const [settings, setSettings] = useState<AppSettings>({
     audioQuality: 'high',
     storageLimitGB: 10,
@@ -28,6 +44,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChang
   });
 
   const [message, setMessage] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -54,6 +71,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChang
   const showMessage = (msg: string) => {
     setMessage(msg);
     setTimeout(() => setMessage(null), 2500);
+  };
+
+  const handleCopyTenantCode = () => {
+    if (!activeTenant?.code) return;
+    navigator.clipboard.writeText(activeTenant.code);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -100,8 +124,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChang
           <span className="material-symbols-outlined text-[28px]">arrow_back</span>
         </button>
         <div>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-red-400">PREFERÊNCIAS</span>
-          <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">Configurações do Usuário</h1>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-red-400">ORGANIZAÇÃO & CONTA</span>
+          <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">Configurações & Multitenant</h1>
         </div>
       </div>
 
@@ -110,6 +134,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChang
           {message}
         </div>
       )}
+
+      {/* MULTI-TENANT WORKSPACE CARD */}
+      <section className="bg-gradient-to-b from-[#181824] to-[#12121a] border border-white/10 rounded-2xl p-6 flex flex-col gap-5 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <span className="material-symbols-outlined text-red-400">corporate_fare</span>
+            Workspace Ativo & Governança Multitenant
+          </h2>
+          <button
+            onClick={onOpenTenantSwitcher}
+            className="text-xs text-red-400 hover:text-red-300 font-semibold flex items-center gap-1 bg-red-600/10 px-3 py-1.5 rounded-xl border border-red-500/20 hover:border-red-500/40 transition-all active:scale-95"
+          >
+            <span className="material-symbols-outlined text-[16px]">swap_horiz</span>
+            Alternar Espaço ({user?.tenants?.length || 1})
+          </button>
+        </div>
+
+        {activeTenant ? (
+          <div className="bg-white/[0.03] p-4 rounded-xl border border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div
+                className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-lg shadow-md shrink-0"
+                style={{ backgroundColor: activeTenant.brandColor || '#ef4444' }}
+              >
+                {activeTenant.name.charAt(0)}
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-white">{activeTenant.name}</h3>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-white/10 text-zinc-300">
+                    {activeTenant.plan}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 mt-0.5">{activeTenant.description || 'Workspace corporativo de música'}</p>
+                <div className="flex items-center gap-2 mt-1 text-[11px] text-zinc-400">
+                  <span className="text-red-400 font-bold uppercase text-[10px]">
+                    Seu papel: {activeTenant.role || 'Owner'}
+                  </span>
+                  <span>•</span>
+                  <span>{activeTenant.memberCount || 1} membros</span>
+                  <span>•</span>
+                  <span className="font-mono text-zinc-300">Código: {activeTenant.code}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <button
+                onClick={handleCopyTenantCode}
+                className="px-3 py-2 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all border border-white/10"
+                title="Copiar código para convidar membros"
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {copiedCode ? 'done' : 'content_copy'}
+                </span>
+                {copiedCode ? 'Copiado!' : 'Código'}
+              </button>
+
+              {(activeTenant.role === 'owner' || activeTenant.role === 'admin') && onOpenTenantManagement && (
+                <button
+                  onClick={() => onOpenTenantManagement(activeTenant)}
+                  className="px-3.5 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-red-950/50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">manage_accounts</span>
+                  Gerenciar Membros
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 bg-white/[0.02] rounded-xl text-center text-xs text-zinc-400">
+            Nenhum workspace selecionado.
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-1 border-t border-white/5 text-xs">
+          <span className="text-zinc-400">
+            Usuário atual: <strong className="text-white">{user?.email || 'lucas@worksound.com'}</strong>
+          </span>
+          <button
+            onClick={onOpenAuthModal}
+            className="text-red-400 hover:text-red-300 font-semibold flex items-center gap-1"
+          >
+            <span className="material-symbols-outlined text-[16px]">switch_account</span>
+            Trocar Usuário / Personas
+          </button>
+        </div>
+      </section>
 
       {/* User Profile Settings & Custom Photo */}
       <section className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 flex flex-col gap-6 shadow-xl">

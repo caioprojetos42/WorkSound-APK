@@ -1,9 +1,9 @@
-const CACHE_NAME = 'worksound-v1';
+const CACHE_NAME = 'worksound-v2';
+const AUDIO_CACHE_NAME = 'worksound-audio-cache';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
-  '/src/main.tsx',
-  '/src/index.css'
+  '/manifest.json'
 ];
 
 self.addEventListener('install', (event) => {
@@ -19,7 +19,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys.filter((key) => key !== CACHE_NAME && key !== AUDIO_CACHE_NAME).map((key) => caches.delete(key))
       );
     })
   );
@@ -31,8 +31,22 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // If request is for an audio stream or API, attempt network first
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('audius.co')) {
+  // Serve from Audio Cache if audio cache URL
+  if (url.pathname.startsWith('/audio-cache/')) {
+    event.respondWith(
+      caches.open(AUDIO_CACHE_NAME).then(async (audioCache) => {
+        const cachedAudio = await audioCache.match(event.request);
+        if (cachedAudio) {
+          return cachedAudio;
+        }
+        return new Response('Audio not found in cache', { status: 404 });
+      })
+    );
+    return;
+  }
+
+  // Ignore audio downloads / API proxies as they are managed via direct streaming / IndexedDB
+  if (url.pathname.startsWith('/api/')) {
     return;
   }
 
@@ -40,8 +54,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Cache successful response for app resources
-        if (response.status === 200 && response.type === 'basic') {
+        // Cache successful response for app resources & fonts
+        if (response.status === 200 && (response.type === 'basic' || response.type === 'cors' || response.type === 'opaque')) {
           const resClone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, resClone);
@@ -55,7 +69,7 @@ self.addEventListener('fetch', (event) => {
             return cachedResponse;
           }
           if (event.request.mode === 'navigate') {
-            return caches.match('/index.html');
+            return caches.match('/index.html') || caches.match('/');
           }
           return new Response('Offline', { status: 503, statusText: 'Offline' });
         });

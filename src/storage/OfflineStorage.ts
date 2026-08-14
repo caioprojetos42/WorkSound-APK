@@ -60,12 +60,47 @@ export class OfflineStorage {
     const downloadedAt = new Date().toISOString();
     const size = audioBlob.size;
 
+    let offlineImage = track.image;
+    if (track.image && track.image.startsWith('http') && typeof window !== 'undefined' && navigator.onLine) {
+      try {
+        const res = await fetch(track.image, { mode: 'cors' });
+        if (res.ok) {
+          const imgBlob = await res.blob();
+          offlineImage = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result as string || track.image);
+            reader.onerror = () => resolve(track.image);
+            reader.readAsDataURL(imgBlob);
+          });
+        }
+      } catch (e) {
+        console.warn('Cover image offline fetch failed, keeping original URL:', e);
+      }
+    }
+
     const offlineTrack: Track = {
       ...track,
+      image: offlineImage,
       origin: track.origin === 'LOCAL_IMPORT' ? 'LOCAL_IMPORT' : 'JAMENDO_OFFLINE',
       downloadedAt,
       size
     };
+
+    // Also persist in Cache Storage as redundant web cache
+    if (typeof caches !== 'undefined') {
+      try {
+        const audioCache = await caches.open('worksound-audio-cache');
+        const audioResponse = new Response(audioBlob, {
+          headers: {
+            'Content-Type': audioBlob.type || 'audio/mpeg',
+            'Content-Length': audioBlob.size.toString()
+          }
+        });
+        await audioCache.put(`/audio-cache/${track.id}`, audioResponse);
+      } catch (cacheErr) {
+        console.warn('Could not store audio in CacheStorage:', cacheErr);
+      }
+    }
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction(['tracks', 'audio_blobs'], 'readwrite');
@@ -79,6 +114,14 @@ export class OfflineStorage {
 
   async removeOfflineTrack(trackId: string): Promise<void> {
     const db = await this.dbPromise;
+
+    if (typeof caches !== 'undefined') {
+      try {
+        const audioCache = await caches.open('worksound-audio-cache');
+        await audioCache.delete(`/audio-cache/${trackId}`);
+      } catch (_) {}
+    }
+
     return new Promise((resolve, reject) => {
       const tx = db.transaction(['tracks', 'audio_blobs'], 'readwrite');
       tx.objectStore('tracks').delete(trackId);
@@ -97,7 +140,7 @@ export class OfflineStorage {
 
       req.onsuccess = () => {
         const tracks: Track[] = req.result || [];
-        resolve(tracks.filter(t => t.origin === 'JAMENDO_OFFLINE'));
+        resolve(tracks.filter(t => t.origin !== 'LOCAL_IMPORT'));
       };
       req.onerror = () => reject(req.error);
     });
@@ -130,19 +173,40 @@ export class OfflineStorage {
 
   async getAudioBlobUrl(trackId: string): Promise<string | null> {
     const db = await this.dbPromise;
-    return new Promise((resolve, reject) => {
+
+    const fromIndexedDB = await new Promise<string | null>((resolve) => {
       const tx = db.transaction('audio_blobs', 'readonly');
       const req = tx.objectStore('audio_blobs').get(trackId);
 
       req.onsuccess = () => {
-        if (req.result instanceof Blob) {
+        if (req.result instanceof Blob && req.result.size > 0) {
           resolve(URL.createObjectURL(req.result));
         } else {
           resolve(null);
         }
       };
-      req.onerror = () => reject(req.error);
+      req.onerror = () => resolve(null);
     });
+
+    if (fromIndexedDB) {
+      return fromIndexedDB;
+    }
+
+    // Fallback: check Cache Storage
+    if (typeof caches !== 'undefined') {
+      try {
+        const audioCache = await caches.open('worksound-audio-cache');
+        const match = await audioCache.match(`/audio-cache/${trackId}`);
+        if (match) {
+          const blob = await match.blob();
+          if (blob && blob.size > 0) {
+            return URL.createObjectURL(blob);
+          }
+        }
+      } catch (_) {}
+    }
+
+    return null;
   }
 
   async isTrackDownloaded(trackId: string): Promise<boolean> {

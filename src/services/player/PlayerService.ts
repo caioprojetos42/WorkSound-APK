@@ -39,8 +39,20 @@ export class PlayerService {
     error: null
   };
 
+  private wakeLock: any = null;
+
   constructor() {
     this.audio = new Audio();
+    if (typeof document !== 'undefined') {
+      this.audio.setAttribute('playsinline', 'true');
+      this.audio.setAttribute('webkit-playsinline', 'true');
+      this.audio.preload = 'auto';
+      this.audio.style.display = 'none';
+      this.audio.id = 'worksound-global-audio';
+      if (!document.getElementById('worksound-global-audio')) {
+        document.body.appendChild(this.audio);
+      }
+    }
     this.setupAudioEvents();
     this.setupYouTubeEvents();
   }
@@ -96,11 +108,13 @@ export class PlayerService {
     this.audio.addEventListener('play', () => {
       this.updateState({ isPlaying: true, isLoading: false });
       this.updateMediaSessionState(true);
+      this.requestWakeLock();
     });
 
     this.audio.addEventListener('pause', () => {
       this.updateState({ isPlaying: false });
       this.updateMediaSessionState(false);
+      this.releaseWakeLock();
     });
 
     this.audio.addEventListener('ended', () => {
@@ -171,6 +185,25 @@ export class PlayerService {
     } catch (e) {}
   }
 
+  private async requestWakeLock() {
+    if (typeof window !== 'undefined' && 'wakeLock' in navigator) {
+      try {
+        if (!this.wakeLock) {
+          this.wakeLock = await (navigator as any).wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+  }
+
+  private releaseWakeLock() {
+    if (this.wakeLock) {
+      try {
+        this.wakeLock.release();
+      } catch (e) {}
+      this.wakeLock = null;
+    }
+  }
+
   public subscribe(listener: PlayerListener): () => void {
     this.listeners.add(listener);
     listener(this.state);
@@ -199,16 +232,20 @@ export class PlayerService {
 
       const index = queue.findIndex(t => t.id === track.id);
 
-      if (this.isYouTubeTrack(track)) {
-        // Stop HTML5 audio
-        this.audio.pause();
-        this.audio.src = '';
+      // 1. ALWAYS check if local audio Blob exists in IndexedDB first
+      const offlineBlobUrl = await offlineStorage.getAudioBlobUrl(track.id);
 
-        const videoId = track.youtubeVideoId || track.id.replace('yt_', '');
-        youtubePlayerService.loadAndPlay(videoId);
-        youtubePlayerService.setVolume(this.state.volume);
+      if (offlineBlobUrl) {
+        // Stop YouTube player if active
+        youtubePlayerService.pause();
+
+        this.audio.src = offlineBlobUrl;
+        this.audio.volume = this.state.volume;
+
+        await this.audio.play();
 
         offlineStorage.recordPlayHistory(track).catch(() => {});
+        this.updateMediaSession(track);
 
         this.updateState({
           currentTrack: track,
@@ -220,27 +257,48 @@ export class PlayerService {
         return;
       }
 
-      // If switching to HTML5 audio, stop YouTube player
-      youtubePlayerService.pause();
-
-      // Determine audio source (offline blob or online stream)
-      let src = track.audio;
-      const offlineBlobUrl = await offlineStorage.getAudioBlobUrl(track.id);
-      if (offlineBlobUrl) {
-        src = offlineBlobUrl;
+      // 2. If no local blob exists and device is offline, block online fetch
+      if (typeof window !== 'undefined' && !navigator.onLine) {
+        throw new Error('Sem conexão à internet. Esta faixa precisa ser baixada previamente.');
       }
 
-      if (!src) {
+      // 3. YouTube track stream
+      if (this.isYouTubeTrack(track)) {
+        // Stop HTML5 audio
+        this.audio.pause();
+        this.audio.src = '';
+
+        const videoId = track.youtubeVideoId || track.id.replace('yt_', '');
+        youtubePlayerService.loadAndPlay(videoId);
+        youtubePlayerService.setVolume(this.state.volume);
+
+        offlineStorage.recordPlayHistory(track).catch(() => {});
+        this.updateMediaSession(track);
+
+        this.updateState({
+          currentTrack: track,
+          queue,
+          currentIndex: index >= 0 ? index : 0,
+          isPlaying: true,
+          isLoading: false
+        });
+        return;
+      }
+
+      // 4. Standard online audio stream
+      youtubePlayerService.pause();
+
+      if (!track.audio) {
         throw new Error('URL de áudio indisponível para esta faixa.');
       }
 
-      this.audio.src = src;
+      this.audio.src = track.audio;
       this.audio.volume = this.state.volume;
 
       await this.audio.play();
 
-      // Record in play history
       offlineStorage.recordPlayHistory(track).catch(() => {});
+      this.updateMediaSession(track);
 
       this.updateState({
         currentTrack: track,

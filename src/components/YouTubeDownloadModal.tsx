@@ -22,24 +22,44 @@ export const YouTubeDownloadModal: React.FC<YouTubeDownloadModalProps> = ({ trac
 
       const title = track.name;
       const artist = track.artist_name;
-      const streamUrl = track.audio_url || '';
+      const streamUrl = track.audio_url || track.audio || '';
+      const videoId = track.youtubeVideoId || (track.id.startsWith('yt_') ? track.id.replace(/^yt_/, '') : '');
       const query = `${artist} ${title}`;
 
       setProgress(40);
 
-      const downloadApiUrl = `/api/download/mp3?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&streamUrl=${encodeURIComponent(streamUrl)}&query=${encodeURIComponent(query)}&quality=${quality}`;
+      const params = new URLSearchParams({
+        title,
+        artist,
+        streamUrl,
+        videoId,
+        query,
+        quality,
+        id: track.id
+      });
+
+      const downloadApiUrl = `/api/download/mp3?${params.toString()}`;
 
       const res = await fetch(downloadApiUrl);
 
       if (!res.ok) {
-        throw new Error(`Falha no servidor (${res.status}). Tente novamente.`);
+        let errText = `Falha no servidor (${res.status}).`;
+        try {
+          const errJson = await res.json();
+          if (errJson.error) errText = errJson.error;
+        } catch (_) {}
+        throw new Error(errText);
       }
 
       setProgress(75);
 
       const blob = await res.blob();
 
-      // 1. Save track audio directly to app IndexedDB for internal offline playback
+      if (!blob || blob.size < 1000) {
+        throw new Error('Arquivo de áudio recebido está incompleto ou inválido.');
+      }
+
+      // 1. Save track audio directly to app IndexedDB & Cache for internal offline playback
       await offlineStorage.saveTrackOffline(track, blob);
 
       setProgress(100);

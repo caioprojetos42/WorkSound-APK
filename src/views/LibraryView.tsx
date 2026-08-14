@@ -80,29 +80,34 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* Offline Storage Card matching Screenshot 4 */}
       <div className="bg-[#15171e] rounded-3xl border-l-2 border-red-500 border border-white/5 p-6 shadow-2xl flex flex-col gap-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold text-white tracking-tight">Offline Storage</h2>
+          <h2 className="text-xl font-bold text-white tracking-tight">Armazenamento Offline</h2>
           <span className="material-symbols-outlined text-zinc-400 text-xl">folder_zip</span>
         </div>
 
         <div className="space-y-1.5">
           <div className="flex justify-between items-center text-xs font-mono">
-            <span className="text-zinc-400">Used</span>
-            <span className="text-white font-bold">2.4 GB / 10 GB</span>
+            <span className="text-zinc-400">Espaço Utilizado</span>
+            <span className="text-white font-bold">
+              {libraryStorage.formatBytes(data.storageInfo?.usedBytes || 0)} / {libraryStorage.formatBytes(data.storageInfo?.totalBytes || (10 * 1024 * 1024 * 1024))}
+            </span>
           </div>
           <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-            <div className="h-full bg-red-500 w-[24%] rounded-full" />
+            <div
+              className="h-full bg-red-500 rounded-full transition-all duration-500"
+              style={{ width: `${Math.max(2, Math.min(100, Math.round(((data.storageInfo?.usedBytes || 0) / (data.storageInfo?.totalBytes || 1)) * 100)))}%` }}
+            />
           </div>
         </div>
 
         <p className="text-xs text-zinc-400 leading-relaxed">
-          Manage your downloaded tracks to ensure you have music when offline.
+          {data.offlineTracks.length + data.importedTracks.length} faixas salvas no armazenamento local do seu dispositivo.
         </p>
 
         <button
           onClick={() => onNavigateTab('offline')}
           className="w-full py-2.5 rounded-2xl border border-white/20 hover:border-white/40 bg-zinc-900/50 hover:bg-zinc-800 text-white font-mono text-xs font-semibold tracking-wide transition-all active:scale-[0.99] mt-1"
         >
-          Manage Storage
+          Gerenciar Músicas Offline ({data.offlineTracks.length + data.importedTracks.length})
         </button>
       </div>
 
@@ -110,9 +115,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <div className="bg-[#15171e] rounded-2xl border border-white/5 p-4 flex items-center justify-between">
         <div>
           <span className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest block">
-            VIEW OPTIONS
+            OPÇÕES DE VISUALIZAÇÃO
           </span>
-          <span className="text-sm font-semibold text-white">Apenas baixados</span>
+          <span className="text-sm font-semibold text-white">Exibir apenas músicas offline</span>
         </div>
 
         <button
@@ -131,10 +136,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Main Title */}
       <div>
-        <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">Your Library</h1>
+        <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">Sua Biblioteca</h1>
       </div>
 
-      {/* Library Playlist Banners matching Screenshot 4 */}
+      {/* Library Playlist Banners */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div
           onClick={() => onNavigateTab('playlists')}
@@ -151,7 +156,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 Deep Focus
               </h3>
               <p className="text-xs font-mono text-zinc-400 mt-1">
-                42 tracks • 2.5 hr
+                Sua coleção de áudios para concentração
               </p>
             </div>
             <div className="w-8 h-8 rounded-full bg-zinc-900/80 border border-white/20 flex items-center justify-center text-red-400">
@@ -161,25 +166,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div
-          onClick={() => onNavigateTab('playlists')}
+          onClick={() => onNavigateTab('offline')}
           className="relative h-44 rounded-2xl overflow-hidden cursor-pointer group border border-white/10 hover:border-red-500/50 transition-all p-5 flex flex-col justify-end bg-gradient-to-t from-black via-black/60 to-transparent"
         >
           <img
             src="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80"
-            alt="Coding Beats"
+            alt="Músicas Baixadas"
             className="absolute inset-0 w-full h-full object-cover -z-10 group-hover:scale-105 transition-transform duration-500 opacity-40"
           />
           <div className="flex justify-between items-end">
             <div>
               <h3 className="text-2xl font-bold text-white group-hover:text-red-400 transition-colors">
-                Coding Beats
+                Músicas Offline
               </h3>
               <p className="text-xs font-mono text-zinc-400 mt-1">
-                18 tracks • 1.2 hr
+                {data.offlineTracks.length + data.importedTracks.length} faixas salvas localmente
               </p>
             </div>
             <div className="w-8 h-8 rounded-full bg-zinc-900/80 border border-white/20 flex items-center justify-center text-red-400">
-              <span className="material-symbols-outlined text-base">check_circle</span>
+              <span className="material-symbols-outlined text-base">download_for_offline</span>
             </div>
           </div>
         </div>
@@ -188,36 +193,49 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* RECENTLY DOWNLOADED TRACKS Section */}
       <section className="flex flex-col gap-3 mt-2">
         <span className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">
-          RECENTLY DOWNLOADED TRACKS
+          MÚSICAS SALVAS DISPONÍVEIS OFFLINE
         </span>
 
-        <div className="flex flex-col gap-2">
-          {[
-            { id: '1', name: 'Neural Pathway', artist: 'Synthwave Architect', img: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200&auto=format&fit=crop&q=80' },
-            { id: '2', name: 'Binary Sunset', artist: 'Data Lords', img: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200&auto=format&fit=crop&q=80' },
-            { id: '3', name: 'Concrete Echoes', artist: 'Brutalist Audio', img: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=200&auto=format&fit=crop&q=80' }
-          ].map((t) => (
-            <div
-              key={t.id}
-              className="bg-[#15171e] hover:bg-[#1a1c24] border border-white/5 rounded-2xl p-3 flex items-center justify-between transition-colors cursor-pointer group"
+        {data.offlineTracks.length === 0 && data.importedTracks.length === 0 ? (
+          <div className="bg-[#15171e] border border-white/5 rounded-2xl p-6 text-center text-zinc-400 flex flex-col items-center gap-2">
+            <span className="material-symbols-outlined text-3xl text-zinc-600">download_for_offline</span>
+            <p className="text-sm font-medium text-white">Nenhuma música offline encontrada</p>
+            <p className="text-xs text-zinc-400 max-w-xs">Importe arquivos do seu dispositivo ou navegue pelo app para salvar músicas para ouvir sem internet.</p>
+            <button
+              onClick={onOpenImportModal}
+              className="mt-2 px-4 py-2 bg-red-600 text-white rounded-full text-xs font-semibold hover:bg-red-500 transition-colors"
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <img src={t.img} alt={t.name} className="w-11 h-11 rounded-xl object-cover border border-white/10" />
-                <div className="min-w-0">
-                  <p className="text-xs font-mono font-bold text-white group-hover:text-red-400 transition-colors truncate">
-                    {t.name}
-                  </p>
-                  <p className="text-[10px] font-mono text-zinc-400 truncate">
-                    {t.artist}
-                  </p>
+              Importar Áudio Local
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {[...data.offlineTracks, ...data.importedTracks].map((t) => (
+              <div
+                key={t.id}
+                onClick={() => playerService.playTrack(t, [...data.offlineTracks, ...data.importedTracks])}
+                className="bg-[#15171e] hover:bg-[#1a1c24] border border-white/5 rounded-2xl p-3 flex items-center justify-between transition-colors cursor-pointer group"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <img src={t.image} alt={t.name} className="w-11 h-11 rounded-xl object-cover border border-white/10" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-mono font-bold text-white group-hover:text-red-400 transition-colors truncate">
+                      {t.name}
+                    </p>
+                    <p className="text-[10px] font-mono text-zinc-400 truncate">
+                      {t.artist_name} • {t.origin === 'LOCAL_IMPORT' ? 'Importada' : 'Baixada'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-red-500 text-lg">
+                    offline_pin
+                  </span>
                 </div>
               </div>
-              <span className="material-symbols-outlined text-zinc-400 text-lg group-hover:text-red-400">
-                check_circle
-              </span>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Quick Category Quick Links */}

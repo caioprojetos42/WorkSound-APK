@@ -276,33 +276,66 @@ export class MusicService {
       });
       this.notifyDownloadChange();
 
-      // Step 2: Download Audio File
-      const downloadUrl = track.audiodownload || track.audio || `/api/jamendo/download?id=${track.id}`;
+      // Step 2: Determine correct download URL for the track source
+      let downloadUrl = '';
+      const isYouTube = track.source === 'youtube' || track.origin === 'YOUTUBE' || track.id.startsWith('yt_') || Boolean(track.youtubeVideoId);
+      const isAudius = track.source === 'audius' || track.id.startsWith('audius_');
+
+      if (isYouTube) {
+        const videoId = track.youtubeVideoId || (track.id.startsWith('yt_') ? track.id.replace(/^yt_/, '') : '');
+        const params = new URLSearchParams({
+          title: track.name,
+          artist: track.artist_name,
+          videoId,
+          streamUrl: track.audio || (track as any).audio_url || '',
+          query: `${track.artist_name} ${track.name}`,
+          quality: '3k'
+        });
+        downloadUrl = `/api/download/mp3?${params.toString()}`;
+      } else if (isAudius) {
+        const audiusId = track.id.replace(/^audius_/, '');
+        downloadUrl = track.audio || `/api/audius/stream/${audiusId}`;
+      } else if (track.audiodownload) {
+        downloadUrl = track.audiodownload;
+      } else if (track.audio && track.audio.startsWith('http')) {
+        downloadUrl = track.audio;
+      } else {
+        downloadUrl = `/api/jamendo/download?id=${track.id}`;
+      }
 
       this.downloads.set(track.id, {
         trackId: track.id,
         progress: 30,
         status: 'downloading',
-        message: 'Baixando...'
+        message: 'Baixando áudio original...'
       });
       this.notifyDownloadChange();
 
       const response = await fetch(downloadUrl);
       if (!response.ok) {
-        throw new Error(`HTTP Error ${response.status}`);
+        let errMsg = `HTTP Error ${response.status}`;
+        try {
+          const errData = await response.json();
+          if (errData.error) errMsg = errData.error;
+        } catch (_) {}
+        throw new Error(errMsg);
       }
 
       this.downloads.set(track.id, {
         trackId: track.id,
         progress: 70,
         status: 'downloading',
-        message: 'Baixando...'
+        message: 'Processando áudio...'
       });
       this.notifyDownloadChange();
 
       const blob = await response.blob();
 
-      // Step 3: Save to IndexedDB
+      if (!blob || blob.size < 1000) {
+        throw new Error('Arquivo de áudio recebido está incompleto.');
+      }
+
+      // Step 3: Save to IndexedDB & Cache Storage
       await offlineStorage.saveTrackOffline(track, blob);
 
       this.downloads.set(track.id, {

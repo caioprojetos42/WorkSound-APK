@@ -374,7 +374,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack, onThemeChang
 
       {/* App Info & Licensing */}
       <section className="text-center text-xs text-gray-400 space-y-2 py-4">
-        <p className="font-semibold text-white">WorkSound v1.0.0</p>
+        <p className="font-mono font-bold text-white">WorkSound Vrs 1.2</p>
         <p>Músicas fornecidas através da <strong>YouTube & Audius API</strong>.</p>
       </section>
     </div>

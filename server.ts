@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
+import ytdl from "@distube/ytdl-core";
 
 dotenv.config();
 
@@ -317,85 +318,253 @@ async function startServer() {
     }
   });
 
-  // Universal Direct MP3 Downloader Endpoint (No API keys, no tokens, no external links)
+  // Helper to extract YouTube Video ID from ID string or URL
+  function extractYouTubeVideoId(input: string): string | null {
+    if (!input) return null;
+    const clean = input.trim();
+    if (clean.startsWith("yt_")) {
+      return clean.replace(/^yt_/, "");
+    }
+    const urlMatch = clean.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/);
+    if (urlMatch && urlMatch[1]) {
+      return urlMatch[1];
+    }
+    if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
+      return clean;
+    }
+    return null;
+  }
+
+  // Helper to fetch direct audio stream from YouTube using multiple fallback strategies
+  async function streamYouTubeAudio(videoId: string, quality: string = "3k"): Promise<{ stream?: any; url?: string; contentType?: string }> {
+    // Strategy 1: @distube/ytdl-core
+    try {
+      const isLow = quality === "1k";
+      const info = await ytdl.getInfo(videoId);
+      const audioFormats = ytdl.filterFormats(info.formats, "audioonly");
+      if (audioFormats.length > 0) {
+        const sorted = audioFormats.sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0));
+        const format = isLow ? sorted[sorted.length - 1] : sorted[0];
+        if (format && format.url) {
+          const ytdlStream = ytdl.downloadFromInfo(info, {
+            format,
+            highWaterMark: 1 << 25
+          });
+          return { stream: ytdlStream, contentType: format.mimeType || "audio/mp4" };
+        }
+      }
+    } catch (ytdlErr: any) {
+      console.warn("ytdl-core failed for video " + videoId + ":", ytdlErr.message);
+    }
+
+    // Strategy 2: Invidious Public Instances
+    const invidiousInstances = [
+      "https://vid.puffyan.us",
+      "https://invidious.nerdvpn.de",
+      "https://inv.nadeko.net",
+      "https://invidious.jing.rocks",
+      "https://yt.drgnz.club"
+    ];
+
+    for (const inst of invidiousInstances) {
+      try {
+        const invRes = await fetch(`${inst}/api/v1/videos/${videoId}?fields=formatStreams,adaptiveFormats`, {
+          signal: AbortSignal.timeout(4000)
+        });
+        if (invRes.ok) {
+          const invData = await invRes.json();
+          const audioStreams = (invData.adaptiveFormats || []).filter((f: any) =>
+            f.type && (f.type.startsWith("audio/") || f.container === "m4a" || f.container === "webm")
+          );
+          if (audioStreams.length > 0) {
+            const sorted = audioStreams.sort((a: any, b: any) => (parseInt(b.bitrate || "0", 10)) - (parseInt(a.bitrate || "0", 10)));
+            const chosen = sorted[0];
+            if (chosen && chosen.url) {
+              return { url: chosen.url, contentType: chosen.type || "audio/mp4" };
+            }
+          }
+        }
+      } catch (e) {
+        // try next instance
+      }
+    }
+
+    // Strategy 3: Piped Instances
+    const pipedInstances = [
+      "https://pipedapi.kavin.rocks",
+      "https://api.piped.privacydev.net",
+      "https://pipedapi.tokhmi.xyz"
+    ];
+
+    for (const piped of pipedInstances) {
+      try {
+        const pRes = await fetch(`${piped}/streams/${videoId}`, {
+          signal: AbortSignal.timeout(4000)
+        });
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          const audioStreams = pData.audioStreams || [];
+          if (audioStreams.length > 0) {
+            const sorted = audioStreams.sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+            const chosen = sorted[0];
+            if (chosen && chosen.url) {
+              return { url: chosen.url, contentType: chosen.mimeType || "audio/webm" };
+            }
+          }
+        }
+      } catch (e) {
+        // try next
+      }
+    }
+
+    throw new Error(`Não foi possível obter o áudio real do vídeo do YouTube (${videoId}).`);
+  }
+
+  // Universal Direct MP3 Downloader Endpoint
   app.get("/api/download/mp3", async (req, res) => {
     try {
       const title = (req.query.title as string) || "Musica";
       const artist = (req.query.artist as string) || "WorkSound";
-      const directUrl = req.query.streamUrl as string;
+      const directUrl = (req.query.streamUrl as string) || (req.query.audio as string) || "";
+      const rawVideoId = (req.query.videoId as string) || (req.query.id as string) || "";
       const query = (req.query.query as string) || `${artist} ${title}`;
-
-      let targetStreamUrl = "";
-
-      // 1. If direct stream URL is available
-      if (directUrl && directUrl.startsWith("http")) {
-        targetStreamUrl = directUrl;
-      }
-
-      // 2. Search Audius for matching track stream
-      if (!targetStreamUrl) {
-        try {
-          const searchTerms = [
-            query,
-            `${artist}`,
-            `${title}`,
-            "Pagode",
-            "Funk",
-            "Pop"
-          ];
-
-          for (const q of searchTerms) {
-            const audiusRes = await fetch(`https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=WorkSound`);
-            if (audiusRes.ok) {
-              const data = await audiusRes.json();
-              if (data.data && data.data.length > 0) {
-                // Find a track under 10 minutes to avoid oversized buffers
-                const track = data.data.find((t: any) => !t.duration || t.duration < 600) || data.data[0];
-                targetStreamUrl = `https://api.audius.co/v1/tracks/${track.id}/stream?app_name=WorkSound`;
-                break;
-              }
-            }
-          }
-        } catch (e) {
-          console.warn("Failed querying Audius:", e);
-        }
-      }
-
-      if (!targetStreamUrl) {
-        return res.status(404).json({ error: "Não foi possível localizar o fluxo de áudio para esta música." });
-      }
-
-      // Stream the audio directly from upstream to client response
-      const audioRes = await fetch(targetStreamUrl);
-      if (!audioRes.ok || !audioRes.body) {
-        return res.status(500).json({ error: "O servidor de áudio não respondeu corretamente." });
-      }
+      const quality = (req.query.quality as string) || "3k";
 
       const cleanFilename = `${artist} - ${title}`
         .replace(/[/\\?%*:|"<>]/g, '')
         .trim() || 'WorkSound_Musica';
 
-      const contentType = audioRes.headers.get("content-type") || "audio/mpeg";
-      const contentLength = audioRes.headers.get("content-length");
-
-      res.setHeader("Content-Type", contentType);
-      res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
-      if (contentLength) {
-        res.setHeader("Content-Length", contentLength);
+      let videoId = extractYouTubeVideoId(rawVideoId);
+      if (!videoId && directUrl) {
+        videoId = extractYouTubeVideoId(directUrl);
       }
 
-      // Pipe ReadableStream directly to Express res
-      const reader = audioRes.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(Buffer.from(value));
+      // 1. If we have a YouTube Video ID, download audio directly from YouTube
+      if (videoId) {
+        try {
+          const ytResult = await streamYouTubeAudio(videoId, quality);
+
+          if (ytResult.stream) {
+            res.setHeader("Content-Type", ytResult.contentType || "audio/mpeg");
+            res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+            ytResult.stream.pipe(res);
+            return;
+          }
+
+          if (ytResult.url) {
+            const audioStreamRes = await fetch(ytResult.url);
+            if (audioStreamRes.ok && audioStreamRes.body) {
+              res.setHeader("Content-Type", ytResult.contentType || audioStreamRes.headers.get("content-type") || "audio/mpeg");
+              res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+              const reader = audioStreamRes.body.getReader();
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                res.write(Buffer.from(value));
+              }
+              res.end();
+              return;
+            }
+          }
+        } catch (ytErr: any) {
+          console.warn("YouTube audio extraction failed:", ytErr.message);
+        }
       }
-      res.end();
+
+      // 2. If direct HTTP audio stream URL is available (e.g. Audius stream or Jamendo)
+      if (directUrl && directUrl.startsWith("http") && !directUrl.includes("youtube.com") && !directUrl.includes("youtu.be")) {
+        const audioRes = await fetch(directUrl);
+        if (audioRes.ok && audioRes.body) {
+          res.setHeader("Content-Type", audioRes.headers.get("content-type") || "audio/mpeg");
+          res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+          const reader = audioRes.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(Buffer.from(value));
+          }
+          res.end();
+          return;
+        }
+      }
+
+      // 3. If query given, search YouTube to find the exact YouTube video ID and stream that
+      if (query) {
+        try {
+          const ytSearch = await scrapeYouTubeSearch(query, 3);
+          if (ytSearch.items && ytSearch.items.length > 0) {
+            const topId = ytSearch.items[0].id?.videoId;
+            if (topId) {
+              const ytResult = await streamYouTubeAudio(topId, quality);
+              if (ytResult.stream) {
+                res.setHeader("Content-Type", ytResult.contentType || "audio/mpeg");
+                res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+                ytResult.stream.pipe(res);
+                return;
+              }
+              if (ytResult.url) {
+                const audioStreamRes = await fetch(ytResult.url);
+                if (audioStreamRes.ok && audioStreamRes.body) {
+                  res.setHeader("Content-Type", ytResult.contentType || audioStreamRes.headers.get("content-type") || "audio/mpeg");
+                  res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+                  const reader = audioStreamRes.body.getReader();
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    res.write(Buffer.from(value));
+                  }
+                  res.end();
+                  return;
+                }
+              }
+            }
+          }
+        } catch (ytSearchErr: any) {
+          console.warn("YouTube search & stream failed:", ytSearchErr.message);
+        }
+      }
+
+      // 4. Exact match in Audius for the track
+      try {
+        const audiusRes = await fetch(`https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(`${artist} ${title}`)}&app_name=WorkSound`);
+        if (audiusRes.ok) {
+          const data = await audiusRes.json();
+          if (data.data && data.data.length > 0) {
+            const exactTrack = data.data.find((t: any) =>
+              t.title?.toLowerCase().includes(title.toLowerCase()) ||
+              t.user?.name?.toLowerCase().includes(artist.toLowerCase())
+            );
+            if (exactTrack) {
+              const audiusStream = await fetch(`https://api.audius.co/v1/tracks/${exactTrack.id}/stream?app_name=WorkSound`);
+              if (audiusStream.ok && audiusStream.body) {
+                res.setHeader("Content-Type", "audio/mpeg");
+                res.setHeader("Content-Disposition", `attachment; filename="${cleanFilename}.mp3"`);
+                const reader = audiusStream.body.getReader();
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  res.write(Buffer.from(value));
+                }
+                res.end();
+                return;
+              }
+            }
+          }
+        }
+      } catch (audiusErr: any) {
+        console.warn("Audius exact match failed:", audiusErr.message);
+      }
+
+      // 5. If everything fails, NEVER substitute with random AI/synth track. Return honest error.
+      return res.status(404).json({
+        error: "Não foi possível baixar o áudio original desta música.",
+        details: "Tente outra faixa da lista ou importe o arquivo de áudio diretamente do seu dispositivo."
+      });
+
     } catch (err: any) {
       console.error("Error in MP3 download proxy:", err);
       if (!res.headersSent) {
-        res.status(500).json({ error: "Erro ao baixar MP3", details: err.message });
+        res.status(500).json({ error: "Erro ao processar download do áudio", details: err.message });
       }
     }
   });
